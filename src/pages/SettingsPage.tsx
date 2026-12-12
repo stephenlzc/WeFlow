@@ -925,6 +925,8 @@ function SettingsPage({ onClose }: SettingsPageProps = {}) {
         setUpdateInfo(result)
         setShowUpdateDialog(true)
         showMessage(`发现新版：${result.version}`, true)
+      } else if (result.error) {
+        showMessage(`检查更新失败：${result.error}`, false)
       } else {
         showMessage('当前已是最新版', true)
       }
@@ -6190,7 +6192,7 @@ JSON 输出格式：
           <div className="updates-hero-main">
             <span className="updates-chip">当前版本</span>
             <h2>{appVersion || '...'}</h2>
-            <p>{updateInfo?.hasUpdate ? `发现新版本 v${updateInfo.version}` : '当前已是最新版本，可手动检查更新'}</p>
+            <p>{updateInfo?.hasUpdate ? `发现新版本 v${updateInfo.version}` : '可手动检查更新'}</p>
           </div>
           <div className="updates-hero-action">
             {updateInfo?.hasUpdate ? (

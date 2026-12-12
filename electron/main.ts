@@ -7,7 +7,7 @@ import { join, dirname } from 'path'
 import { pathToFileURL } from 'url'
 import { autoUpdater } from 'electron-updater'
 import { readFile, writeFile, mkdir, rm, readdir, copyFile } from 'fs/promises'
-import { appendFileSync, existsSync, mkdirSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'fs'
 import { ConfigService } from './services/config'
 import { wcdbService } from './services/wcdbService'
 import { chatService } from './services/chatService'
@@ -489,8 +489,29 @@ const resetUpdaterProviderCache = () => {
   }
 }
 
+// 更新源跟随打包时 package.json 的 build.publish 配置：
+// v5 的安装包由哪个仓库发布，就检查哪个仓库的 releases，避免 fork 构建去查上游
+// （上游现在是另一条 WeFlow-Lite 发布线，既没有 v5 产物，也没有 latest*.yml）。
+const readBuildPublishRepo = (): { owner: string; repo: string } => {
+  try {
+    const pkg = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) as {
+      build?: {
+        publish?: { owner?: string; repo?: string } | Array<{ owner?: string; repo?: string }>
+      }
+    }
+    const publish = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish
+    const owner = String(publish?.owner || '').trim()
+    const repo = String(publish?.repo || '').trim()
+    if (owner && repo) return { owner, repo }
+  } catch {
+    // 读取失败时退回本地发布仓库，不让启动期更新检查因此抛错。
+  }
+  return { owner: 'stephenlzc', repo: 'WeFlow' }
+}
+
 const getUpdaterFeedUrlByTrack = (track: 'stable' | 'preview' | 'dev'): string => {
-  const repoBase = 'https://github.com/hicccc77/WeFlow/releases'
+  const { owner, repo } = readBuildPublishRepo()
+  const repoBase = `https://github.com/${owner}/${repo}/releases`
   if (track === 'stable') return `${repoBase}/latest/download`
   if (track === 'preview') return `${repoBase}/download/nightly-preview`
   return `${repoBase}/download/nightly-dev`
@@ -3215,7 +3236,11 @@ function registerIpcHandlers() {
       return { hasUpdate: false }
     } catch (error) {
       console.error('检查更新失败:', error)
-      return { hasUpdate: false }
+      // 检查失败必须和“没有新版本”区分开，否则 404/断网都会被伪装成“已是最新版本”。
+      return {
+        hasUpdate: false,
+        error: error instanceof Error ? error.message : String(error || '检查更新失败'),
+      }
     }
   })
 

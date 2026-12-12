@@ -292,7 +292,9 @@ upload_generated_release_files() {
   local assets=()
   while IFS= read -r asset_path; do
     assets+=("$asset_path")
-  done < <(find release -maxdepth 1 -type f ! -name '*.yml' -print)
+  # latest*.yml 是 electron-updater 的版本清单，必须随安装包一起上传；
+  # 其余 yml（如 builder-debug.yml）仍不进入 Release。
+  done < <(find release -maxdepth 1 -type f \( -name 'latest*.yml' -o ! -name '*.yml' \) -print)
 
   if [ "${#assets[@]}" -eq 0 ]; then
     echo "::error::No release assets were generated under release/."
