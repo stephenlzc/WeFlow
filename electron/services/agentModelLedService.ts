@@ -9652,21 +9652,40 @@ export class AgentService {
                 continue
               }
             }
+            // AI SDK 的 UIMessage 流要求每个 tool-input-* / tool-output-* 事件都能在当前
+            // 消息里找到同一个 toolCallId 的工具调用块；只有 tool-input-start 或
+            // tool-input-available 会创建该块。上游一旦决定对“本轮未启用的工具”隐藏调用，
+            // 就必须把同一个 toolCallId 的后续事件全部丢弃，否则渲染进程会收到孤立的
+            // tool-output-error，并以 UIMessageStreamError（No tool invocation found for
+            // tool call ID …）终止整条消息流，正在进行的回答会因此整体中断。
+            const suppressedToolCallId = text((chunk as { toolCallId?: string }).toolCallId)
+            const isSuppressedUnavailableToolChunk = chunk.type === 'tool-input-delta'
+              || chunk.type === 'tool-input-error'
+              || chunk.type === 'tool-input-available'
+              || chunk.type === 'tool-output-available'
+              || chunk.type === 'tool-output-error'
+              || chunk.type === 'tool-output-denied'
+              || chunk.type === 'tool-approval-request'
             if (
-              chunk.type === 'tool-input-delta'
-              && suppressedUnavailableToolCallIds.has(text((chunk as { toolCallId?: string }).toolCallId))
+              suppressedToolCallId
+              && isSuppressedUnavailableToolChunk
+              && suppressedUnavailableToolCallIds.has(suppressedToolCallId)
             ) {
+              if (chunk.type === 'tool-input-error' || chunk.type === 'tool-input-available') {
+                const unavailableToolName = text((chunk as { toolName?: string }).toolName)
+                if (unavailableToolName) unavailableToolNamesThisRound.add(unavailableToolName)
+              }
               continue
             }
             if (
               chunk.type === 'tool-input-error'
-              && (
-                suppressedUnavailableToolCallIds.has(text((chunk as { toolCallId?: string }).toolCallId))
-                || /AI_NoSuchToolError/.test(text((chunk as { errorText?: string }).errorText))
-              )
+              && /AI_NoSuchToolError/.test(text((chunk as { errorText?: string }).errorText))
             ) {
+              // 部分兼容供应商不会先发 tool-input-start，只能从错误事件本身补记
+              // toolCallId，保证紧随其后的 tool-output-error 也被一并丢弃。
               const unavailableToolName = text((chunk as { toolName?: string }).toolName)
               if (unavailableToolName) unavailableToolNamesThisRound.add(unavailableToolName)
+              if (suppressedToolCallId) suppressedUnavailableToolCallIds.add(suppressedToolCallId)
               continue
             }
             if (chunk.type === 'error' && streamError) continue
