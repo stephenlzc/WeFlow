@@ -9085,6 +9085,17 @@ export class AgentService {
       'read_event_contexts',
       'search_and_read_raw_messages',
     ])
+    // 模型在长对话里会按历史习惯直接调用“本地存在、但本轮尚未启用”的阅读能力。
+    // 对这些只读能力，第一次被请求时直接启用并重试，而不是把 NoSuchToolError 抛给用户。
+    // 已经使用过、后被重复读取恢复策略隐藏的工具不在此列，避免绕过去重保护。
+    const autoEnableOnNoSuchTool = new Set<string>([
+      ...rawReadingToolNames,
+      'list_conversation_manifest',
+      'search_raw_messages',
+      'locate_conversations_by_message_text',
+      'get_conversation_stats',
+      'read_memory',
+    ])
     const investigatorToolsForCurrentState = (): ToolSet => {
       const availableTools = { ...pickTools(enabledToolNames) } as ToolSet
       if (rememberTransaction.complete) delete availableTools.remember
@@ -10052,9 +10063,17 @@ export class AgentService {
           const normalizedFromStream = normalizeAgentModelError(error)
           const normalized = latestProviderTransportError || normalizedFromStream
           latestProviderTransportError = null
-          const activatedAfterLazyRequest = Array.from(unavailableToolNamesThisRound).filter((toolName) => (
-            Boolean(allTools[toolName]) && enabledToolNames.has(toolName)
-          ))
+          const previouslyUsedToolNames = new Set(
+            (runStore.snapshot.toolCalls || []).map((call) => text(call?.toolName)).filter(Boolean),
+          )
+          const activatedAfterLazyRequest = Array.from(unavailableToolNamesThisRound).filter((toolName) => {
+            if (!allTools[toolName]) return false
+            if (enabledToolNames.has(toolName)) return true
+            if (previouslyUsedToolNames.has(toolName)) return false
+            if (!autoEnableOnNoSuchTool.has(toolName)) return false
+            enabledToolNames.add(toolName)
+            return true
+          })
           if (
             activatedAfterLazyRequest.length > 0
             && lazyToolActivationRecoveryRounds < AGENT_NETWORK_RETRY_LIMIT
@@ -10066,8 +10085,8 @@ export class AgentService {
             candidateText = ''
             progress({
               stage: 'reasoning',
-              title: '正在使用刚加载的能力继续',
-              detail: '模型在能力加载完成前并行发起了调用，已自动转到下一步骤重试',
+              title: '正在启用模型请求的能力并继续',
+              detail: `已自动启用 ${activatedAfterLazyRequest.join('、')}，转到下一步骤重试`,
               category: 'system',
               visible: false,
             })

@@ -188,6 +188,9 @@ function agentRunErrorNotice(error: unknown): string {
   if (/concurrenc(?:y|ies)(?: limit)?(?: exceeded| reached)?|too many (?:concurrent )?requests|rate[ -]?limit|HTTP\s*429|resource[_ -]?exhausted|overloaded|请求过于频繁|并发.{0,8}(?:限制|超限|已满)/i.test(message)) {
     return '模型服务限制了同一账号或 API Key 的并发请求。已完成的工具调用和执行检查点均已保留；稍后点击“继续回答”会从中断处续接。'
   }
+  if (/AI_NoSuchToolError|NoSuchToolError|tried to call unavailable tool/i.test(message)) {
+    return '模型请求了当前步骤尚未启用的能力，本次回答已停止。已完成的读取和检查点均已保留，可点击“继续回答”重试。'
+  }
   if (/no output generated|service temporarily unavailable|upstream service|HTTP\s*50[234]|(?:step|chunk|provider request) timeout|operation was aborted due to timeout|cannot close an errored readable stream|ReadableStreamDefaultController/i.test(message)) {
     return '模型服务暂时不可用或响应超时。已完成的原文读取和进度均已保留，稍后点击“继续回答”会从中断处续接。'
   }
